@@ -1,0 +1,2048 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Feliz Navidad Yessenia TKM</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #040406;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+    }
+
+    #viewport {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 45%, #110d0b 0%, #030305 100%);
+    }
+
+    #sceneCanvas {
+      width: 100%;
+      height: 100%;
+      max-width: 100vw;
+      max-height: 100vh;
+      object-fit: contain;
+      display: block;
+      box-shadow: 0 24px 90px rgba(0, 0, 0, 0.9);
+    }
+
+    /* Clean click-to-play overlay for browser audio unlock */
+    .audio-overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(4, 4, 8, 0.32);
+      cursor: pointer;
+      z-index: 20;
+      transition: opacity 0.45s ease;
+    }
+    .audio-overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .play-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 13px 26px;
+      border-radius: 999px;
+      background: rgba(18, 12, 10, 0.84);
+      border: 1px solid rgba(255, 214, 138, 0.55);
+      color: #ffe4ad;
+      font-size: 15px;
+      letter-spacing: 0.4px;
+      backdrop-filter: blur(8px);
+      box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6), 0 0 28px rgba(255, 168, 72, 0.25);
+      animation: breathe 2.2s ease-in-out infinite;
+    }
+    @keyframes breathe {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.04); }
+    }
+
+    /* Minimal floating controls that auto-fade when idle */
+    .controls {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      border-radius: 999px;
+      background: rgba(12, 10, 12, 0.62);
+      border: 1px solid rgba(255, 232, 195, 0.14);
+      backdrop-filter: blur(10px);
+      opacity: 0;
+      transition: opacity 0.35s ease;
+      z-index: 15;
+    }
+    body:hover .controls,
+    .controls.visible,
+    .controls:focus-within {
+      opacity: 1;
+    }
+    .controls button {
+      background: transparent;
+      color: #e6dfd6;
+      border: 1px solid transparent;
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 12px;
+      font-family: inherit;
+      cursor: pointer;
+      transition: background 0.18s, color 0.18s, border-color 0.18s;
+      white-space: nowrap;
+    }
+    .controls button:hover {
+      background: rgba(255, 206, 128, 0.16);
+      border-color: rgba(255, 206, 128, 0.4);
+      color: #ffe2a4;
+    }
+    .controls button.recording {
+      color: #ff9c9c;
+      border-color: rgba(255, 110, 110, 0.55);
+      background: rgba(160, 40, 40, 0.25);
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport">
+    <canvas id="sceneCanvas"></canvas>
+  </div>
+
+  <div class="audio-overlay" id="audioOverlay">
+    <div class="play-pill">♪ Clic para ver y escuchar</div>
+  </div>
+
+  <div class="controls" id="controlsBar">
+    <button id="btnPlay" title="Pausar / Reanudar (Espacio)">⏸ Pausar</button>
+    <button id="btnRestart" title="Reiniciar (R)">↺ Reiniciar</button>
+    <button id="btnMute" title="Audio (M)">🔊 Audio</button>
+    <button id="btnFull" title="Pantalla completa (F)">⛶ Pantalla completa</button>
+    <button id="btnRec" title="Descargar video de 30s">⏺ Guardar video</button>
+  </div>
+
+  <audio id="bgAudio" src="/christmas.wav" loop preload="auto" crossorigin="anonymous"></audio>
+
+  <script>
+  (() => {
+    "use strict";
+
+    // Logical high-resolution widescreen scene (crisp, zero pixelation!)
+    const W = 1280;
+    const H = 720;
+
+    const canvas = document.getElementById("sceneCanvas");
+    const ctx = canvas.getContext("2d", { alpha: false });
+
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+    }
+    resizeCanvas();
+    window.addEventListener("resize", resizeCanvas);
+
+    // Offscreen procedural textures (cached once for silky 60fps rendering)
+    const plasterTex = document.createElement("canvas");
+    plasterTex.width = 256;
+    plasterTex.height = 256;
+    const ptx = plasterTex.getContext("2d");
+
+    const brickTex = document.createElement("canvas");
+    brickTex.width = 256;
+    brickTex.height = 256;
+
+    // Scene state from /api/data
+    let apiData = {
+      dedication: {
+        name: "YESSENIA",
+        greeting: "FELIZ NAVIDAD",
+        closing: "TKM",
+      },
+      timeline: {
+        loop: 30.0,
+        nb: 88,
+        tStart: 0.70,
+        tStar: 7.40,
+        tFire: 9.00,
+        tPop: 18.20,
+        tCoda: 22.00,
+        tLast: 27.60,
+        notes: [],
+      },
+    };
+
+    let noteTimes = [];
+    let bulbs = [];
+    let ornaments = [];
+    let pineClusters = [];
+    let tinselPts = [];
+    let books = [];
+    let flakes = [];
+    let fireEmbers = [];
+    let dustMotes = [];
+    let wallPattern = null;
+    let brickPattern = null;
+
+    // Personalized artwork images (loaded from web/ folder)
+    const twiceImg = new Image();
+    twiceImg.src = "twice_poster.jpg";
+    let twiceReady = false;
+    twiceImg.onload = () => { twiceReady = true; };
+
+    const fitnessImg = new Image();
+    fitnessImg.src = "fitness_wall.jpg";
+    let fitnessReady = false;
+    fitnessImg.onload = () => { fitnessReady = true; };
+
+    // Playback state
+    const audioEl = document.getElementById("bgAudio");
+    const audioOverlay = document.getElementById("audioOverlay");
+    const controlsBar = document.getElementById("controlsBar");
+    const btnPlay = document.getElementById("btnPlay");
+    const btnRestart = document.getElementById("btnRestart");
+    const btnMute = document.getElementById("btnMute");
+    const btnFull = document.getElementById("btnFull");
+    const btnRec = document.getElementById("btnRec");
+
+    let playing = true;
+    let audioUnlocked = false;
+    let simTime = 0;
+    let lastStamp = performance.now();
+    let idleTimer = null;
+
+    function showControlsBriefly() {
+      controlsBar.classList.add("visible");
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => controlsBar.classList.remove("visible"), 2600);
+    }
+    window.addEventListener("mousemove", showControlsBriefly);
+
+    // Deterministic RNG
+    function makeRng(seed) {
+      let a = seed >>> 0;
+      return () => {
+        a |= 0; a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    function clamp(x, a = 0, b = 1) { return Math.max(a, Math.min(b, x)); }
+    function lerp(a, b, t) { return a + (b - a) * t; }
+    function smooth(a, b, x) {
+      const u = clamp((x - a) / Math.max(b - a, 1e-6));
+      return u * u * (3 - 2 * u);
+    }
+
+    // Generate subtle organic plaster grain & warm aged brick textures
+    function buildTextures() {
+      const rng = makeRng(90210);
+      // Plaster grain
+      const img = ptx.createImageData(256, 256);
+      const data = img.data;
+      for (let i = 0; i < data.length; i += 4) {
+        const n = 128 + (rng() - 0.5) * 44;
+        data[i] = n + 4;
+        data[i + 1] = n;
+        data[i + 2] = n - 4;
+        data[i + 3] = 28;
+      }
+      ptx.putImageData(img, 0, 0);
+      // Soft cloudy plaster mottling
+      for (let i = 0; i < 90; i++) {
+        const x = rng() * 256;
+        const y = rng() * 256;
+        const r = 12 + rng() * 34;
+        const g = ptx.createRadialGradient(x, y, 0, x, y, r);
+        const light = rng() > 0.5;
+        g.addColorStop(0, light ? "rgba(255,244,225,0.032)" : "rgba(18,12,8,0.042)");
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ptx.fillStyle = g;
+        ptx.beginPath();
+        ptx.arc(x, y, r, 0, Math.PI * 2);
+        ptx.fill();
+      }
+      wallPattern = ctx.createPattern(plasterTex, "repeat");
+
+      // Brick texture for chimney surround
+      const bctx = brickTex.getContext("2d");
+      bctx.fillStyle = "#2b1c17";
+      bctx.fillRect(0, 0, 256, 256);
+      const rows = 16;
+      const rh = 256 / rows;
+      const bw = 42.66;
+      for (let r = 0; r < rows; r++) {
+        const off = (r % 2) * (bw * 0.5);
+        for (let c = -1; c < 8; c++) {
+          const x = c * bw + off + 2;
+          const y = r * rh + 1.8;
+          const w = bw - 4;
+          const h = rh - 3.6;
+          const v = 0.72 + rng() * 0.5;
+          const rr = Math.min(255, Math.round((88 + rng() * 34) * v));
+          const gg = Math.min(255, Math.round((44 + rng() * 20) * v));
+          const bb = Math.min(255, Math.round((34 + rng() * 14) * v));
+          bctx.fillStyle = `rgb(${rr},${gg},${bb})`;
+          bctx.beginPath();
+          bctx.roundRect(x, y, w, h, 1.8);
+          bctx.fill();
+          // Subtle top highlight & bottom edge
+          bctx.fillStyle = "rgba(255,210,175,0.06)";
+          bctx.fillRect(x, y, w, 2);
+          bctx.fillStyle = "rgba(10,4,2,0.18)";
+          bctx.fillRect(x, y + h - 2.2, w, 2.2);
+        }
+      }
+      brickPattern = ctx.createPattern(brickTex, "repeat");
+    }
+
+    // Scene geometry constants
+    const FLOOR_Y = 516;
+    const TREE_CX = 524;
+    const TREE_TOP = 112;
+    const TREE_BOT = 506;
+    const WIN = { x: 822, y: 120, w: 214, h: 318 };
+
+    function initAssets() {
+      buildTextures();
+      const rng = makeRng(20261225);
+      const NB = apiData.timeline.nb || 88;
+
+      // Rich layered pine branch tufts & individual needles (zero blocky triangles!)
+      pineClusters = [];
+      const tiers = 14;
+      for (let ti = 0; ti < tiers; ti++) {
+        const u = ti / (tiers - 1);
+        const y = lerp(TREE_TOP + 22, TREE_BOT - 8, u);
+        const hw = lerp(18, 152, Math.pow(u, 0.86));
+        const count = Math.round(lerp(5, 22, u));
+        for (let k = 0; k < count; k++) {
+          const frac = count === 1 ? 0 : (k / (count - 1)) * 2 - 1;
+          const x = TREE_CX + frac * hw * (0.86 + rng() * 0.24);
+          const droop = Math.abs(frac) * 16 + rng() * 10;
+          const len = lerp(18, 42, u) * (0.82 + rng() * 0.38);
+          const shade = 0.72 + rng() * 0.56;
+          pineClusters.push({
+            x, y: y + droop,
+            frac,
+            angle: frac * 0.65 + (rng() - 0.5) * 0.28 + Math.PI * 0.5,
+            len,
+            shade,
+            u,
+          });
+        }
+      }
+
+      // Soft golden garland / tinsel swoops across tree
+      tinselPts = [];
+      for (let band = 0; band < 5; band++) {
+        const u = 0.17 + band * 0.17;
+        const yBase = lerp(TREE_TOP + 18, TREE_BOT - 24, u);
+        const hw = lerp(22, 146, Math.pow(u, 0.86));
+        const pts = [];
+        for (let s = 0; s <= 18; s++) {
+          const f = (s / 18) * 2 - 1;
+          const sag = (1 - f * f) * lerp(10, 28, u);
+          pts.push({ x: TREE_CX + f * hw * 0.88, y: yBase + sag + f * 6 });
+        }
+        tinselPts.push(pts);
+      }
+
+      // 88 Fairy-light bulbs spiraling cleanly up the tree
+      bulbs = [];
+      const bCols = [
+        [255, 232, 162], // warm cream gold
+        [255, 118, 86],  // festive ruby coral
+        [255, 200, 74],  // rich amber
+        [114, 232, 158], // soft emerald
+        [136, 200, 255], // winter ice blue
+        [255, 240, 198], // bright champagne
+      ];
+      for (let i = 0; i < NB; i++) {
+        const u = i / (NB - 1);
+        const y = lerp(TREE_BOT - 12, TREE_TOP + 18, u);
+        const hw = lerp(142, 10, Math.pow(u, 0.88));
+        const angle = u * 6.4 * Math.PI * 2 + 0.35;
+        const x = TREE_CX + Math.cos(angle) * hw;
+        const depth = Math.sin(angle);
+        bulbs.push({
+          i, u, x, y, depth,
+          col: bCols[(i * 5 + Math.floor(rng() * 2)) % bCols.length],
+          phase: rng() * Math.PI * 2,
+          freq: 1.8 + rng() * 2.1,
+        });
+      }
+
+      // Glossy glass baubles with specular highlight
+      ornaments = [];
+      const oCols = [
+        ["#e03e3b", "#ff9d8f", "#7a1414"],
+        ["#f2be4b", "#fff2bd", "#8c5f12"],
+        ["#4882cc", "#b6dbff", "#1c3c6b"],
+        ["#d94f78", "#ffc2d4", "#701a34"],
+        ["#e9decb", "#ffffff", "#857a67"],
+      ];
+      for (let i = 0; i < 42; i++) {
+        const u = 0.08 + rng() * 0.80;
+        const y = lerp(TREE_BOT - 16, TREE_TOP + 34, u);
+        const hw = lerp(136, 16, Math.pow(u, 0.88));
+        const x = TREE_CX + (rng() * 2 - 1) * hw * 0.85;
+        ornaments.push({
+          x, y,
+          r: lerp(9.5, 5.2, u) * (0.85 + rng() * 0.35),
+          pal: oCols[Math.floor(rng() * oCols.length)],
+        });
+      }
+
+      // Books lining the tall right-side mahogany bookcase
+      books = [];
+      const bkCols = [
+        "#7d2a27", "#294661", "#9b722f", "#345c3d",
+        "#613e2f", "#a65031", "#b7a27d", "#433454",
+        "#8f353d", "#3a606e", "#7a5c3a",
+      ];
+      for (let shelf = 0; shelf < 6; shelf++) {
+        const sy = 148 + shelf * 62;
+        let bx = 1134;
+        while (bx < 1262) {
+          const bw = 9 + rng() * 11;
+          const bh = 36 + rng() * 18;
+          const lean = rng() > 0.9 ? (rng() - 0.5) * 0.14 : 0;
+          books.push({
+            x: bx, y: sy - bh, w: Math.min(bw, 1264 - bx), h: bh,
+            col: bkCols[Math.floor(rng() * bkCols.length)],
+            lean,
+            band: rng() > 0.45,
+          });
+          bx += bw + 1.5;
+        }
+      }
+
+      // 180 crisp soft snowflakes falling outside
+      flakes = [];
+      for (let i = 0; i < 180; i++) {
+        flakes.push({
+          x: rng(),
+          y: rng(),
+          speed: 0.055 + rng() * 0.115,
+          sway: 0.012 + rng() * 0.028,
+          phase: rng() * Math.PI * 2,
+          r: 1.0 + rng() * 2.1,
+          depth: 0.4 + rng() * 0.6,
+        });
+      }
+
+      // Rising hearth embers inside firebox
+      fireEmbers = [];
+      for (let i = 0; i < 28; i++) {
+        fireEmbers.push({
+          x: rng(),
+          phase: rng(),
+          speed: 0.22 + rng() * 0.38,
+          sway: rng() * Math.PI * 2,
+          r: 1.1 + rng() * 1.9,
+        });
+      }
+
+      // Floating warm dust motes drifting across firelight & moonlight
+      dustMotes = [];
+      for (let i = 0; i < 42; i++) {
+        dustMotes.push({
+          x: rng() * W,
+          y: 60 + rng() * (H - 120),
+          vx: (rng() - 0.5) * 8,
+          vy: -4 - rng() * 8,
+          r: 0.9 + rng() * 1.6,
+          phase: rng() * Math.PI * 2,
+        });
+      }
+    }
+
+    // Story curves (synced directly with music.py)
+    function fireLevel(t) {
+      const tl = apiData.timeline;
+      const up = smooth(tl.tFire, tl.tFire + 1.15, t);
+      const roar = 1.0 + 0.52 * Math.exp(-Math.max(t - (tl.tFire + 1.25), 0) / 1.45);
+      const down = smooth(tl.tLast, tl.tCoda, t);
+      return up * roar * down;
+    }
+
+    function runRunner(t) {
+      const NB = apiData.timeline.nb || 88;
+      if (!noteTimes.length) {
+        return clamp((t - apiData.timeline.tStart) / (apiData.timeline.tStar - apiData.timeline.tStart)) * NB;
+      }
+      let k = -1;
+      for (let i = 0; i < noteTimes.length; i++) {
+        if (noteTimes[i] <= t) k = i; else break;
+      }
+      if (k < 0) return 0;
+      if (k >= noteTimes.length - 1) return NB;
+      const u = clamp((t - noteTimes[k]) / Math.max(noteTimes[k + 1] - noteTimes[k], 1e-4));
+      return ((k + u) / noteTimes.length) * NB;
+    }
+
+    // Draw the cozy hand-painted dedication right onto the living room plaster wall
+    // directly above the fireplace mantel & stockings — NO box, NO border, NO card!
+    function drawWallInscription(t, warm, fGlow, moon, star) {
+      const d = apiData.dedication || {
+        name: "YESSENIA",
+        greeting: "FELIZ NAVIDAD",
+        closing: "TKM",
+      };
+
+      // Lighting factor: faintly visible in moonlight, richly illuminated by warm firelight & tree glow
+      const light = clamp(0.18 + warm * 0.78 + star * 0.16, 0.18, 1.0);
+      const alpha = clamp(0.24 + warm * 0.76 + moon * 0.14, 0.22, 0.96);
+
+      ctx.save();
+      // Natural placement right on the smooth plaster wall above the stockings
+      ctx.translate(184, 178);
+      ctx.rotate(-0.012); // very faint natural hand-painted charm
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      // Helper: draw paint that looks genuinely absorbed into warm plaster
+      // (soft recessed wall shadow + warm matte chalky paint + gentle firelight sheen)
+      function paintLine(text, y, font, baseFill, glowFill, glowAlpha) {
+        ctx.font = font;
+
+        // Subtle recessed umber shadow (looks like pigment on real textured plaster)
+        ctx.fillStyle = `rgba(18, 9, 6, ${0.42 * alpha})`;
+        ctx.fillText(text, 1.8, y + 2.2);
+
+        // Soft warm firelight bounce onto surrounding paint edge
+        if (fGlow > 0.05 || star > 0.1) {
+          ctx.shadowColor = glowFill;
+          ctx.shadowBlur = 10 + 10 * clamp(fGlow, 0, 1);
+        } else {
+          ctx.shadowBlur = 0;
+        }
+
+        // Main painted pigment
+        ctx.fillStyle = baseFill;
+        ctx.fillText(text, 0, y);
+
+        // Gentle brushed sheen pass when firelight hits the wall
+        ctx.shadowBlur = 0;
+        if (glowAlpha > 0.02) {
+          ctx.fillStyle = `rgba(255, 224, 160, ${glowAlpha})`;
+          ctx.fillText(text, -0.5, y - 0.5);
+        }
+      }
+
+      // Line 1: YESSENIA (large elegant hand-written script/serif)
+      const r1 = Math.round(lerp(136, 250, light));
+      const g1 = Math.round(lerp(128, 226, light));
+      const b1 = Math.round(lerp(132, 180, light));
+      paintLine(
+        d.name,
+        -48,
+        '700 44px "Gabriola", "Segoe Script", "Georgia", serif',
+        `rgba(${r1}, ${g1}, ${b1}, ${alpha * 0.96})`,
+        `rgba(255, 178, 86, ${0.45 * clamp(warm)})`,
+        0.16 * clamp(fGlow)
+      );
+
+      // Delicate painted floral/star flourish underline under YESSENIA
+      ctx.strokeStyle = `rgba(${Math.round(lerp(120, 238, light))}, ${Math.round(lerp(96, 182, light))}, ${Math.round(lerp(88, 118, light))}, ${alpha * 0.62})`;
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-98, -22);
+      ctx.quadraticCurveTo(0, -16, 98, -22);
+      ctx.stroke();
+
+      // Tiny hand-painted four-point sparkle stars flanking the flourish
+      const drawMiniStar = (sx, sy, sr) => {
+        ctx.fillStyle = `rgba(${r1}, ${g1}, ${b1}, ${alpha * 0.72})`;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - sr);
+        ctx.lineTo(sx + sr * 0.28, sy - sr * 0.28);
+        ctx.lineTo(sx + sr, sy);
+        ctx.lineTo(sx + sr * 0.28, sy + sr * 0.28);
+        ctx.lineTo(sx, sy + sr);
+        ctx.lineTo(sx - sr * 0.28, sy + sr * 0.28);
+        ctx.lineTo(sx - sr, sy);
+        ctx.lineTo(sx - sr * 0.28, sy - sr * 0.28);
+        ctx.closePath();
+        ctx.fill();
+      };
+      drawMiniStar(-110, -22, 5.2);
+      drawMiniStar(110, -22, 5.2);
+
+      // Line 2: Feliz Navidad (hand-written script right below)
+      const r2 = Math.round(lerp(132, 246, light));
+      const g2 = Math.round(lerp(120, 210, light));
+      const b2 = Math.round(lerp(122, 156, light));
+      paintLine(
+        d.greeting,
+        12,
+        'italic 600 34px "Segoe Script", "Brush Script MT", "Lucida Handwriting", cursive',
+        `rgba(${r2}, ${g2}, ${b2}, ${alpha * 0.94})`,
+        `rgba(255, 168, 76, ${0.42 * clamp(warm)})`,
+        0.12 * clamp(fGlow)
+      );
+
+      // Line 3: TKM + delicate painted crimson-gold heart
+      const r3 = Math.round(lerp(135, 242, light));
+      const g3 = Math.round(lerp(82, 138, light));
+      const b3 = Math.round(lerp(86, 126, light));
+      paintLine(
+        `${d.closing}  ♥`,
+        58,
+        'italic 700 30px "Segoe Script", "Brush Script MT", "Lucida Handwriting", cursive',
+        `rgba(${r3}, ${g3}, ${b3}, ${alpha * 0.95})`,
+        `rgba(255, 120, 96, ${0.38 * clamp(warm)})`,
+        0.08 * clamp(fGlow)
+      );
+
+      ctx.restore();
+
+      // Re-apply subtle wall grain veil gently over the chimney breast area
+      if (wallPattern) {
+        ctx.save();
+        ctx.globalAlpha = 0.28;
+        ctx.fillStyle = wallPattern;
+        ctx.fillRect(28, 70, 315, 215);
+        ctx.restore();
+      }
+    }
+
+    // Main HD Frame Renderer
+    function render(t) {
+      const tl = apiData.timeline;
+      const NB = tl.nb || 88;
+      const fire = fireLevel(t);
+      const flick = 0.90 + 0.08 * Math.sin(t * 12.7) + 0.045 * Math.sin(t * 26.9) + 0.025 * Math.sin(t * 41.3);
+      const fGlow = fire * flick;
+
+      const star = smooth(tl.tStar - 0.16, tl.tStar + 0.34, t)
+        * (1.0 + 0.92 * Math.exp(-Math.pow((t - tl.tStar - 0.08) / 0.44, 2)))
+        * (1.0 - 0.88 * smooth(tl.tCoda + 1.8, tl.tLast + 0.45, t));
+
+      const litPos = t < tl.tStar + 0.15 ? runRunner(t) : NB;
+      let litCount = 0;
+      const bulbLevels = bulbs.map((b) => {
+        const on = clamp((litPos - b.i) * 1.25);
+        const tw = 0.72 + 0.28 * Math.sin(t * b.freq + b.phase);
+        const offStart = tl.tCoda + (1.0 - b.u) * (tl.tLast - tl.tCoda - 1.2);
+        const fadeOut = 1.0 - smooth(offStart - 0.35, offStart + 0.55, t);
+        const lvl = on * tw * fadeOut;
+        if (lvl > 0.12) litCount++;
+        return lvl;
+      });
+
+      const treeLight = (litCount / NB) * (1.0 - 0.86 * smooth(tl.tCoda + 0.4, tl.tLast, t));
+      const warm = clamp(fGlow * 0.82 + treeLight * 0.36 + star * 0.20, 0, 1.35);
+      const lampOn = smooth(tl.tFire + 0.25, tl.tFire + 2.0, t) * (1.0 - smooth(tl.tCoda + 0.4, tl.tLast, t));
+      const moon = 0.28 + 0.20 * (1.0 - clamp(warm * 0.55));
+
+      // Clear background
+      ctx.fillStyle = "#06060b";
+      ctx.fillRect(0, 0, W, H);
+
+      // =====================================================================
+      // 1. CEILING & TIMBER BEAMS
+      // =====================================================================
+      const ceilG = ctx.createLinearGradient(0, 0, W, 86);
+      ceilG.addColorStop(0.0, `rgb(${Math.round(14 + 62 * warm)}, ${Math.round(9 + 30 * warm)}, ${Math.round(8 + 14 * warm)})`);
+      ceilG.addColorStop(0.5, `rgb(${Math.round(12 + 40 * warm)}, ${Math.round(10 + 24 * warm)}, ${Math.round(14 + 20 * moon)})`);
+      ceilG.addColorStop(1.0, `rgb(${Math.round(10 + 18 * warm)}, ${Math.round(13 + 22 * moon)}, ${Math.round(22 + 42 * moon)})`);
+      ctx.fillStyle = ceilG;
+      ctx.fillRect(0, 0, W, 74);
+
+      // Crown molding
+      ctx.fillStyle = `rgb(${Math.round(20 + 58 * warm)}, ${Math.round(12 + 30 * warm)}, ${Math.round(10 + 14 * warm)})`;
+      ctx.fillRect(0, 62, W, 14);
+      ctx.fillStyle = `rgba(255, 198, 128, ${0.06 + 0.14 * warm})`;
+      ctx.fillRect(0, 74, W, 2.5);
+
+      // Ceiling beams receding into depth
+      ctx.fillStyle = `rgb(${Math.round(16 + 38 * warm)}, ${Math.round(10 + 20 * warm)}, ${Math.round(8 + 10 * warm)})`;
+      for (const bx of [210, 560, 910]) {
+        ctx.beginPath();
+        ctx.moveTo(bx - 42, 0);
+        ctx.lineTo(bx + 42, 0);
+        ctx.lineTo(bx + 24, 62);
+        ctx.lineTo(bx - 24, 62);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // =====================================================================
+      // 2. WARM PLASTER BACK WALL (with cozy firelight wash + texture)
+      // =====================================================================
+      const wallG = ctx.createLinearGradient(0, 76, W, FLOOR_Y);
+      wallG.addColorStop(0.0, `rgb(${Math.round(24 + 102 * warm)}, ${Math.round(15 + 56 * warm)}, ${Math.round(13 + 28 * warm)})`);
+      wallG.addColorStop(0.38, `rgb(${Math.round(20 + 74 * warm)}, ${Math.round(14 + 44 * warm)}, ${Math.round(15 + 26 * warm)})`);
+      wallG.addColorStop(0.72, `rgb(${Math.round(16 + 42 * warm)}, ${Math.round(16 + 32 * moon)}, ${Math.round(24 + 44 * moon)})`);
+      wallG.addColorStop(1.0, `rgb(${Math.round(14 + 28 * warm)}, ${Math.round(16 + 26 * moon)}, ${Math.round(26 + 48 * moon)})`);
+      ctx.fillStyle = wallG;
+      ctx.fillRect(0, 76, W, FLOOR_Y - 76);
+
+      // Organic plaster grain overlay
+      if (wallPattern) {
+        ctx.save();
+        ctx.globalAlpha = 0.55;
+        ctx.fillStyle = wallPattern;
+        ctx.fillRect(0, 76, W, FLOOR_Y - 76);
+        ctx.restore();
+      }
+
+      // Soft warm radial firelight glow blooming across left plaster wall above mantel
+      if (fGlow > 0.02) {
+        const fw = ctx.createRadialGradient(184, 340, 20, 195, 250, 440);
+        fw.addColorStop(0.0, `rgba(255, 162, 72, ${Math.min(0.45, 0.36 * fGlow)})`);
+        fw.addColorStop(0.45, `rgba(235, 108, 36, ${Math.min(0.24, 0.18 * fGlow)})`);
+        fw.addColorStop(1.0, "rgba(0,0,0,0)");
+        ctx.fillStyle = fw;
+        ctx.fillRect(0, 76, 700, FLOOR_Y - 76);
+      }
+
+      // Cool moonlight splash around winter window
+      const mw = ctx.createRadialGradient(WIN.x + WIN.w * 0.5, WIN.y + WIN.h * 0.5, 40, WIN.x + WIN.w * 0.5, WIN.y + WIN.h * 0.5, 340);
+      mw.addColorStop(0.0, `rgba(110, 162, 240, ${0.22 * moon})`);
+      mw.addColorStop(1.0, "rgba(0,0,0,0)");
+      ctx.fillStyle = mw;
+      ctx.fillRect(580, 76, 700, FLOOR_Y - 76);
+
+      // Wainscoting baseboard trim
+      ctx.fillStyle = `rgb(${Math.round(18 + 56 * warm)}, ${Math.round(11 + 28 * warm)}, ${Math.round(8 + 12 * warm)})`;
+      ctx.fillRect(0, FLOOR_Y - 34, W, 34);
+      ctx.fillStyle = `rgba(255, 208, 148, ${0.08 + 0.16 * warm})`;
+      ctx.fillRect(0, FLOOR_Y - 34, W, 2);
+
+      // =====================================================================
+      // 3. HAND-PAINTED DEDICATION ON THE PLASTER WALL (right above stockings!)
+      // =====================================================================
+      drawWallInscription(t, warm, fGlow, moon, star);
+
+      // =====================================================================
+      // 4. VARNISHED OAK WOOD FLOOR + SPECULAR FIRELIGHT REFLECTION
+      // =====================================================================
+      const flG = ctx.createLinearGradient(0, FLOOR_Y, 0, H);
+      flG.addColorStop(0.0, `rgb(${Math.round(24 + 80 * warm)}, ${Math.round(14 + 38 * warm)}, ${Math.round(10 + 18 * moon)})`);
+      flG.addColorStop(0.45, `rgb(${Math.round(20 + 96 * warm)}, ${Math.round(12 + 44 * warm)}, ${Math.round(9 + 14 * warm)})`);
+      flG.addColorStop(1.0, `rgb(${Math.round(12 + 54 * warm)}, ${Math.round(7 + 24 * warm)}, ${Math.round(6 + 10 * warm)})`);
+      ctx.fillStyle = flG;
+      ctx.fillRect(0, FLOOR_Y, W, H - FLOOR_Y);
+
+      // Perspective oak planks & subtle seams
+      ctx.save();
+      ctx.strokeStyle = "rgba(10, 5, 3, 0.38)";
+      ctx.lineWidth = 1.6;
+      for (let i = -8; i <= 14; i++) {
+        ctx.beginPath();
+        ctx.moveTo(640 + i * 76, FLOOR_Y);
+        ctx.lineTo(640 + i * 165, H);
+        ctx.stroke();
+      }
+      // Subtle horizontal plank joints
+      ctx.lineWidth = 1.0;
+      for (let py = FLOOR_Y + 36; py < H; py += 46) {
+        ctx.strokeStyle = "rgba(10, 5, 3, 0.16)";
+        ctx.beginPath();
+        ctx.moveTo(0, py);
+        ctx.lineTo(W, py);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Glossy warm firelight varnish sheen reflecting on the wood floor
+      if (fGlow > 0.02) {
+        const refG = ctx.createRadialGradient(210, 558, 12, 260, 610, 340);
+        refG.addColorStop(0.0, `rgba(255, 168, 72, ${Math.min(0.46, 0.34 * fGlow)})`);
+        refG.addColorStop(0.55, `rgba(220, 92, 28, ${Math.min(0.22, 0.15 * fGlow)})`);
+        refG.addColorStop(1.0, "rgba(0,0,0,0)");
+        ctx.fillStyle = refG;
+        ctx.fillRect(0, FLOOR_Y, 720, H - FLOOR_Y);
+      }
+
+      // Cool moonlight floor reflection under window
+      const mRef = ctx.createRadialGradient(WIN.x + WIN.w * 0.5, 550, 20, WIN.x + WIN.w * 0.5, 590, 220);
+      mRef.addColorStop(0.0, `rgba(115, 165, 238, ${0.18 * moon})`);
+      mRef.addColorStop(1.0, "rgba(0,0,0,0)");
+      ctx.fillStyle = mRef;
+      ctx.fillRect(680, FLOOR_Y, 600, H - FLOOR_Y);
+
+      // =====================================================================
+      // 5. RIGHT WINTER WINDOW, OUTDOOR LAMP, SNOWFALL & RED VELVET CURTAINS
+      // =====================================================================
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(WIN.x, WIN.y, WIN.w, WIN.h);
+      ctx.clip();
+
+      // Deep winter night sky
+      const skyG = ctx.createLinearGradient(WIN.x, WIN.y, WIN.x, WIN.y + WIN.h);
+      skyG.addColorStop(0.0, "#08142e");
+      skyG.addColorStop(0.62, "#173463");
+      skyG.addColorStop(1.0, "#355c94");
+      ctx.fillStyle = skyG;
+      ctx.fillRect(WIN.x, WIN.y, WIN.w, WIN.h);
+
+      // Faint twinkling winter stars
+      ctx.fillStyle = "rgba(230, 242, 255, 0.72)";
+      const stars = [[876,148],[912,172],[948,142],[996,158],[1045,146],[928,198],[1015,186]];
+      for (const [sx, sy] of stars) {
+        const tw = 0.45 + 0.55 * Math.sin(t * 2.1 + sx);
+        ctx.globalAlpha = tw;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // Distant snowy ridge & dark evergreen silhouettes
+      ctx.fillStyle = "#102344";
+      ctx.beginPath();
+      ctx.moveTo(WIN.x, WIN.y + WIN.h);
+      ctx.lineTo(WIN.x, WIN.y + 236);
+      ctx.quadraticCurveTo(WIN.x + 80, WIN.y + 214, WIN.x + 150, WIN.y + 232);
+      ctx.quadraticCurveTo(WIN.x + 200, WIN.y + 244, WIN.x + WIN.w, WIN.y + 224);
+      ctx.lineTo(WIN.x + WIN.w, WIN.y + WIN.h);
+      ctx.closePath();
+      ctx.fill();
+
+      // Pine tree silhouettes outside
+      const drawOutPine = (px, py, ph) => {
+        ctx.fillStyle = "#0b1a33";
+        for (let k = 0; k < 4; k++) {
+          const top = py - ph + k * ph * 0.19;
+          const bot = top + ph * 0.34;
+          const hw = ph * (0.14 + k * 0.06);
+          ctx.beginPath();
+          ctx.moveTo(px, top);
+          ctx.lineTo(px - hw, bot);
+          ctx.lineTo(px + hw, bot);
+          ctx.closePath();
+          ctx.fill();
+        }
+      };
+      drawOutPine(WIN.x + 48, WIN.y + 266, 92);
+      drawOutPine(WIN.x + 86, WIN.y + 268, 72);
+      drawOutPine(WIN.x + 202, WIN.y + 264, 82);
+
+      // Fresh snowdrifts outside window sill
+      const snowG = ctx.createLinearGradient(0, WIN.y + 250, 0, WIN.y + WIN.h);
+      snowG.addColorStop(0.0, "#c8dff5");
+      snowG.addColorStop(1.0, "#7ea3cc");
+      ctx.fillStyle = snowG;
+      ctx.beginPath();
+      ctx.moveTo(WIN.x, WIN.y + 262);
+      ctx.bezierCurveTo(WIN.x + 70, WIN.y + 246, WIN.x + 150, WIN.y + 272, WIN.x + WIN.w, WIN.y + 256);
+      ctx.lineTo(WIN.x + WIN.w, WIN.y + WIN.h);
+      ctx.lineTo(WIN.x, WIN.y + WIN.h);
+      ctx.closePath();
+      ctx.fill();
+
+      // Vintage warm outdoor streetlamp glowing through falling snow
+      const slx = WIN.x + 168;
+      const sly = WIN.y + 152;
+      ctx.fillStyle = "#182438";
+      ctx.fillRect(slx - 3, sly + 10, 6, WIN.h - 152);
+      ctx.fillRect(slx - 10, sly - 6, 20, 4);
+      const slGlow = ctx.createRadialGradient(slx, sly, 2, slx, sly, 118);
+      slGlow.addColorStop(0.0, "rgba(255, 236, 178, 0.96)");
+      slGlow.addColorStop(0.18, "rgba(255, 198, 108, 0.54)");
+      slGlow.addColorStop(0.55, "rgba(255, 168, 72, 0.16)");
+      slGlow.addColorStop(1.0, "rgba(0,0,0,0)");
+      ctx.fillStyle = slGlow;
+      ctx.fillRect(WIN.x, WIN.y, WIN.w, WIN.h);
+      ctx.fillStyle = "#fff8dc";
+      ctx.beginPath();
+      ctx.arc(slx, sly, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Crisp falling snow outside (warmly lit near the streetlamp!)
+      for (const f of flakes) {
+        const fy = ((f.y + t * f.speed) % 1.0) * WIN.h;
+        const fx = ((f.x + Math.sin(t * 0.8 + f.phase) * f.sway + 1.0) % 1.0) * WIN.w;
+        const dLamp = Math.hypot(WIN.x + fx - slx, WIN.y + fy - sly);
+        const lit = clamp(1 - dLamp / 92);
+        ctx.fillStyle = lit > 0.15
+          ? `rgba(255, 240, 196, ${0.55 + lit * 0.45})`
+          : `rgba(220, 238, 255, ${0.42 + 0.42 * f.depth})`;
+        ctx.beginPath();
+        ctx.arc(WIN.x + fx, WIN.y + fy, f.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Window wooden mullions & sill
+      const wfCol = `rgb(${Math.round(32 + 56 * warm)}, ${Math.round(24 + 34 * warm)}, ${Math.round(22 + 24 * moon)})`;
+      ctx.strokeStyle = wfCol;
+      ctx.lineWidth = 10;
+      ctx.strokeRect(WIN.x, WIN.y, WIN.w, WIN.h);
+      ctx.lineWidth = 5.5;
+      ctx.beginPath();
+      ctx.moveTo(WIN.x + WIN.w * 0.5, WIN.y); ctx.lineTo(WIN.x + WIN.w * 0.5, WIN.y + WIN.h);
+      ctx.moveTo(WIN.x, WIN.y + WIN.h * 0.34); ctx.lineTo(WIN.x + WIN.w, WIN.y + WIN.h * 0.34);
+      ctx.moveTo(WIN.x, WIN.y + WIN.h * 0.67); ctx.lineTo(WIN.x + WIN.w, WIN.y + WIN.h * 0.67);
+      ctx.stroke();
+
+      // Sill with tiny snow edge reflection
+      ctx.fillStyle = `rgb(${Math.round(38 + 68 * warm)}, ${Math.round(27 + 40 * warm)}, ${Math.round(24 + 24 * moon)})`;
+      ctx.fillRect(WIN.x - 16, WIN.y + WIN.h - 2, WIN.w + 32, 16);
+
+      // TWICE-themed velvet curtains (Apricot & Neon Magenta + printed TWICE artwork)
+      // swaying gently in place of the red curtains
+      const drawTwiceCurtain = (cx, cw, flip, phaseOff) => {
+        const folds = 4;
+        const topY = WIN.y - 12;
+        const botY = FLOOR_Y + 6;
+        const totalH = botY - topY;
+        const sway = Math.sin(t * 0.9 + phaseOff) * 2.2;
+
+        // Outer silhouette path of the hanging drape
+        const traceDrape = () => {
+          ctx.beginPath();
+          ctx.moveTo(cx, topY);
+          ctx.lineTo(cx + cw, topY);
+          ctx.quadraticCurveTo(
+            cx + cw + (flip ? -6 : 6) + sway,
+            WIN.y + 238,
+            cx + cw + (flip ? -2 : 2) + sway * 1.25,
+            botY
+          );
+          ctx.lineTo(cx + (flip ? -2 : 2) + sway * 0.85, botY);
+          ctx.closePath();
+        };
+
+        ctx.save();
+        traceDrape();
+        ctx.clip();
+
+        // Base TWICE Apricot & Neon Magenta silk gradient
+        const br = 0.50 + 0.54 * warm + 0.20 * moon;
+        const baseG = ctx.createLinearGradient(cx, topY, cx + cw, botY);
+        baseG.addColorStop(0.0, `rgb(${Math.round(188 * br)}, ${Math.round(92 * br)}, ${Math.round(138 * br)})`);
+        baseG.addColorStop(0.5, `rgb(${Math.round(218 * br)}, ${Math.round(132 * br)}, ${Math.round(126 * br)})`);
+        baseG.addColorStop(1.0, `rgb(${Math.round(158 * br)}, ${Math.round(62 * br)}, ${Math.round(112 * br)})`);
+        ctx.fillStyle = baseG;
+        ctx.fillRect(cx - 10, topY, cw + 20, totalH);
+
+        // Actual TWICE poster artwork softly printed across the curtain fabric
+        if (twiceReady) {
+          const sx = twiceImg.naturalWidth * 0.06;
+          const sy = twiceImg.naturalHeight * 0.04;
+          const sw = twiceImg.naturalWidth * 0.88;
+          const sh = twiceImg.naturalHeight * 0.92;
+          ctx.save();
+          ctx.globalAlpha = clamp(0.46 + 0.34 * warm + 0.14 * moon, 0.36, 0.86);
+          ctx.drawImage(twiceImg, sx, sy, sw, sh, cx - 26, topY + 26, cw + 52, totalH - 64);
+          ctx.restore();
+        }
+
+        // Real-time shaded vertical velvet pleats over the fabric
+        for (let k = 0; k < folds; k++) {
+          const px = cx + (k / folds) * cw;
+          const fw = cw / folds + 2;
+          const pg = ctx.createLinearGradient(px, 0, px + fw, 0);
+          pg.addColorStop(0.0, "rgba(22, 8, 18, 0.50)");
+          pg.addColorStop(0.38, "rgba(255, 224, 198, 0.16)");
+          pg.addColorStop(0.62, "rgba(255, 118, 174, 0.10)");
+          pg.addColorStop(1.0, "rgba(18, 6, 16, 0.54)");
+          ctx.fillStyle = pg;
+          ctx.beginPath();
+          ctx.moveTo(px, topY);
+          ctx.lineTo(px + fw, topY);
+          ctx.quadraticCurveTo(px + fw + (flip ? -6 : 6) + sway, WIN.y + 238, px + fw + (flip ? -2 : 2) + sway, botY);
+          ctx.lineTo(px + (flip ? -2 : 2) + sway, botY);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Soft warm firelight / cool moonlight tint across curtain height
+        const litG = ctx.createLinearGradient(cx, topY, cx, botY);
+        litG.addColorStop(0.0, `rgba(255, 194, 148, ${0.12 * warm})`);
+        litG.addColorStop(1.0, `rgba(14, 8, 18, ${0.28 - 0.12 * warm})`);
+        ctx.fillStyle = litG;
+        ctx.fillRect(cx - 10, topY, cw + 20, totalH);
+        ctx.restore();
+
+        // Delicate rose-gold trim along the inner hem edge
+        ctx.save();
+        ctx.strokeStyle = `rgba(252, 200, 155, ${0.32 + 0.42 * warm})`;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        const edgeX = flip ? cx : cx + cw;
+        ctx.moveTo(edgeX, topY);
+        ctx.quadraticCurveTo(edgeX + (flip ? -6 : 6) + sway, WIN.y + 238, edgeX + (flip ? -2 : 2) + sway, botY);
+        ctx.stroke();
+        ctx.restore();
+      };
+      drawTwiceCurtain(WIN.x - 36, 56, false, 0.0);
+      drawTwiceCurtain(WIN.x + WIN.w - 20, 56, true, 1.3);
+
+      // Brass curtain rod & finials
+      const rodG = ctx.createLinearGradient(0, WIN.y - 19, 0, WIN.y - 9);
+      rodG.addColorStop(0, `rgb(${Math.round(105 + 115 * warm)}, ${Math.round(78 + 80 * warm)}, ${Math.round(38 + 30 * warm)})`);
+      rodG.addColorStop(1, `rgb(${Math.round(45 + 50 * warm)}, ${Math.round(32 + 34 * warm)}, ${Math.round(16 + 14 * warm)})`);
+      ctx.fillStyle = rodG;
+      ctx.fillRect(WIN.x - 52, WIN.y - 17, WIN.w + 104, 8);
+      ctx.beginPath();
+      ctx.arc(WIN.x - 56, WIN.y - 13, 8, 0, Math.PI * 2);
+      ctx.arc(WIN.x + WIN.w + 56, WIN.y - 13, 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // =====================================================================
+      // 5B. FRAMED TWICE POSTER ON THE BACK WALL (between tree and window)
+      // =====================================================================
+      {
+        const fx = 618, fy = 96, fw = 136, fh = 178;
+        // Soft drop shadow on plaster wall
+        ctx.fillStyle = "rgba(8, 4, 6, 0.52)";
+        ctx.beginPath();
+        ctx.roundRect(fx + 5, fy + 7, fw, fh, 4);
+        ctx.fill();
+
+        // Hanging cord above frame
+        ctx.strokeStyle = `rgba(180, 148, 98, ${0.42 + 0.32 * warm})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(fx + 22, fy);
+        ctx.lineTo(fx + fw * 0.5, fy - 14);
+        ctx.lineTo(fx + fw - 22, fy);
+        ctx.stroke();
+
+        // Outer walnut + inner rose-gold gallery frame
+        const frG = ctx.createLinearGradient(fx, fy, fx + fw, fy + fh);
+        frG.addColorStop(0, `rgb(${Math.round(78 + 72 * warm)}, ${Math.round(48 + 38 * warm)}, ${Math.round(36 + 24 * warm)})`);
+        frG.addColorStop(1, `rgb(${Math.round(42 + 34 * warm)}, ${Math.round(24 + 18 * warm)}, ${Math.round(20 + 14 * warm)})`);
+        ctx.fillStyle = frG;
+        ctx.beginPath();
+        ctx.roundRect(fx, fy, fw, fh, 4);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(248, 198, 162, ${0.34 + 0.42 * warm})`;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(fx + 6, fy + 6, fw - 12, fh - 12);
+
+        // Poster artwork cropped cleanly inside cream margin
+        const ix = fx + 8, iy = fy + 8, iw = fw - 16, ih = fh - 16;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(ix, iy, iw, ih);
+        ctx.clip();
+        if (twiceReady) {
+          const sx = twiceImg.naturalWidth * 0.055;
+          const sy = twiceImg.naturalHeight * 0.04;
+          const sw = twiceImg.naturalWidth * 0.89;
+          const sh = twiceImg.naturalHeight * 0.92;
+          ctx.drawImage(twiceImg, sx, sy, sw, sh, ix, iy, iw, ih);
+        } else {
+          ctx.fillStyle = "#4d233a";
+          ctx.fillRect(ix, iy, iw, ih);
+        }
+        // Subtle ambient room lighting on poster surface
+        ctx.fillStyle = `rgba(8, 6, 12, ${clamp(0.46 - 0.34 * warm - 0.10 * treeLight, 0.06, 0.46)})`;
+        ctx.fillRect(ix, iy, iw, ih);
+        // Gentle diagonal glass sheen reflecting warm tree/firelight
+        const glG = ctx.createLinearGradient(ix, iy, ix + iw, iy + ih);
+        glG.addColorStop(0.0, `rgba(255, 224, 186, ${0.08 + 0.10 * warm})`);
+        glG.addColorStop(0.32, "rgba(255, 255, 255, 0.0)");
+        glG.addColorStop(0.68, "rgba(180, 212, 255, 0.05)");
+        glG.addColorStop(1.0, "rgba(0, 0, 0, 0.0)");
+        ctx.fillStyle = glG;
+        ctx.fillRect(ix, iy, iw, ih);
+        ctx.restore();
+      }
+
+      // =====================================================================
+      // 6. ADAPTED VR FITNESS ARTWORK (replacing the books on the right wall!)
+      // =====================================================================
+      {
+        const ax = 1084, ay = 128, aw = 186, ah = 248;
+
+        // Soft gallery shadow anchored on right plaster wall
+        ctx.fillStyle = "rgba(6, 4, 8, 0.56)";
+        ctx.beginPath();
+        ctx.roundRect(ax + 4, ay + 6, aw, ah, 8);
+        ctx.fill();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(ax, ay, aw, ah, 8);
+        ctx.clip();
+
+        if (fitnessReady) {
+          ctx.drawImage(fitnessImg, ax, ay, aw, ah);
+        } else {
+          ctx.fillStyle = "#221c1f";
+          ctx.fillRect(ax, ay, aw, ah);
+        }
+
+        // Adapt brightness & color temperature to match the cozy night living room
+        // (warm amber firelight tint from left + cool blue moonlight from right/window)
+        ctx.fillStyle = `rgba(10, 8, 12, ${clamp(0.42 - 0.28 * warm - 0.10 * moon, 0.08, 0.42)})`;
+        ctx.fillRect(ax, ay, aw, ah);
+
+        const ambG = ctx.createLinearGradient(ax, ay, ax + aw, ay + ah);
+        ambG.addColorStop(0.0, `rgba(255, 168, 92, ${0.14 * warm})`);
+        ambG.addColorStop(0.55, "rgba(0, 0, 0, 0)");
+        ambG.addColorStop(1.0, `rgba(92, 148, 224, ${0.18 * moon})`);
+        ctx.fillStyle = ambG;
+        ctx.fillRect(ax, ay, aw, ah);
+
+        // Soft edge vignette so the dark canvas blends organically into the plaster wall
+        const edgeV = ctx.createRadialGradient(
+          ax + aw * 0.5, ay + ah * 0.5, aw * 0.34,
+          ax + aw * 0.5, ay + ah * 0.5, ah * 0.66
+        );
+        edgeV.addColorStop(0.0, "rgba(0,0,0,0)");
+        edgeV.addColorStop(1.0, "rgba(14,10,12,0.52)");
+        ctx.fillStyle = edgeV;
+        ctx.fillRect(ax, ay, aw, ah);
+        ctx.restore();
+
+        // Ultra-subtle thin dark-bronze rim (keeps it integrated without looking boxy)
+        ctx.strokeStyle = `rgba(220, 178, 140, ${0.16 + 0.18 * warm})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(ax, ay, aw, ah, 8);
+        ctx.stroke();
+      }
+
+      // =====================================================================
+      // 7. FIREPLACE, BRICK HEARTH, MANTEL, STOCKINGS & GARLAND (left)
+      // =====================================================================
+      const fpLeft = 24;
+      const fpW = 320;
+      const mantelY = 294;
+
+      // Brick surround with texture + warm lighting overlay
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(fpLeft, mantelY + 18, fpW, FLOOR_Y - (mantelY + 18) + 22);
+      ctx.clip();
+      ctx.fillStyle = brickPattern || "#3a221c";
+      ctx.fillRect(fpLeft, mantelY + 18, fpW, FLOOR_Y - mantelY + 22);
+      // Dynamic firelight ambient tint over brick
+      ctx.fillStyle = `rgba(0, 0, 0, ${clamp(0.72 - 0.58 * warm, 0.12, 0.72)})`;
+      ctx.fillRect(fpLeft, mantelY + 18, fpW, FLOOR_Y - mantelY + 22);
+      if (fGlow > 0.02) {
+        const bg = ctx.createRadialGradient(184, 438, 12, 184, 420, 210);
+        bg.addColorStop(0.0, `rgba(255, 165, 68, ${Math.min(0.45, 0.36 * fGlow)})`);
+        bg.addColorStop(1.0, "rgba(0,0,0,0)");
+        ctx.fillStyle = bg;
+        ctx.fillRect(fpLeft, mantelY + 18, fpW, 250);
+      }
+      ctx.restore();
+
+      // Side fireplace columns & top trim
+      ctx.fillStyle = `rgb(${Math.round(44 + 78 * warm)}, ${Math.round(25 + 40 * warm)}, ${Math.round(18 + 20 * warm)})`;
+      ctx.fillRect(fpLeft - 10, mantelY + 18, 22, FLOOR_Y - mantelY + 6);
+      ctx.fillRect(fpLeft + fpW - 12, mantelY + 18, 22, FLOOR_Y - mantelY + 6);
+
+      // Raised hearth stone slab on floor
+      ctx.fillStyle = `rgb(${Math.round(34 + 62 * warm)}, ${Math.round(28 + 38 * warm)}, ${Math.round(26 + 24 * warm)})`;
+      ctx.beginPath();
+      ctx.roundRect(fpLeft - 24, FLOOR_Y + 4, fpW + 48, 26, 3);
+      ctx.fill();
+      ctx.fillStyle = `rgba(255, 182, 102, ${0.08 + 0.24 * fGlow})`;
+      ctx.fillRect(fpLeft - 24, FLOOR_Y + 4, fpW + 48, 3);
+
+      // Thick cozy oak mantelpiece
+      const mGrad = ctx.createLinearGradient(0, mantelY - 4, 0, mantelY + 26);
+      mGrad.addColorStop(0, `rgb(${Math.round(62 + 96 * warm)}, ${Math.round(36 + 52 * warm)}, ${Math.round(22 + 24 * warm)})`);
+      mGrad.addColorStop(0.65, `rgb(${Math.round(38 + 64 * warm)}, ${Math.round(22 + 34 * warm)}, ${Math.round(14 + 16 * warm)})`);
+      mGrad.addColorStop(1, `rgb(${Math.round(18 + 26 * warm)}, ${Math.round(10 + 14 * warm)}, ${Math.round(8 + 8 * warm)})`);
+      ctx.fillStyle = mGrad;
+      ctx.beginPath();
+      ctx.roundRect(fpLeft - 20, mantelY - 2, fpW + 40, 26, 3);
+      ctx.fill();
+      ctx.fillStyle = `rgba(255, 212, 152, ${0.12 + 0.22 * warm})`;
+      ctx.fillRect(fpLeft - 18, mantelY - 2, fpW + 36, 2.5);
+
+      // Pine mantel garland swooping gently with tiny warm fairy lights
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.strokeStyle = `rgb(${Math.round(18 + 38 * warm)}, ${Math.round(48 + 72 * warm)}, ${Math.round(24 + 26 * warm)})`;
+      ctx.lineWidth = 14;
+      ctx.beginPath();
+      ctx.moveTo(fpLeft - 12, mantelY - 2);
+      ctx.quadraticCurveTo(100, mantelY + 11, 184, mantelY - 1);
+      ctx.quadraticCurveTo(268, mantelY + 11, fpLeft + fpW + 12, mantelY - 2);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(48, 108, 52, ${0.42 + 0.45 * warm})`;
+      ctx.lineWidth = 7;
+      ctx.stroke();
+      // Little warm garland lights
+      for (let i = 0; i < 11; i++) {
+        const u = i / 10;
+        const gx = lerp(fpLeft - 2, fpLeft + fpW + 2, u);
+        const gy = mantelY + Math.sin(u * Math.PI * 2) * 5 + 1;
+        const tw = 0.65 + 0.35 * Math.sin(t * 3.1 + i * 1.4);
+        const gGlow = clamp(0.2 + 0.85 * Math.max(warm * 0.8, treeLight));
+        const lg = ctx.createRadialGradient(gx, gy, 0.5, gx, gy, 9);
+        lg.addColorStop(0, `rgba(255, 245, 200, ${gGlow * tw})`);
+        lg.addColorStop(0.45, `rgba(255, 196, 98, ${gGlow * 0.55 * tw})`);
+        lg.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = lg;
+        ctx.beginPath();
+        ctx.arc(gx, gy, 9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // 3 Soft Red & Cream Knitted Christmas Stockings hanging from the mantel
+      // (cleanly below the YESSENIA wall inscription!)
+      const stockings = [
+        { x: 96,  y: mantelY + 18, tilt: -0.05 },
+        { x: 184, y: mantelY + 20, tilt: 0.02 },
+        { x: 274, y: mantelY + 18, tilt: 0.06 },
+      ];
+      for (const st of stockings) {
+        ctx.save();
+        ctx.translate(st.x, st.y);
+        ctx.rotate(st.tilt + Math.sin(t * 1.3 + st.x) * 0.008);
+        // Subtle drop shadow against fireplace bricks
+        ctx.fillStyle = "rgba(8, 4, 2, 0.42)";
+        ctx.beginPath();
+        ctx.roundRect(-16, 4, 34, 62, 10);
+        ctx.fill();
+
+        const sb = 0.42 + 0.62 * warm;
+        // Red sock body + foot
+        const sG = ctx.createLinearGradient(-16, 0, 18, 0);
+        sG.addColorStop(0, `rgb(${Math.round(135 * sb)}, ${Math.round(24 * sb)}, ${Math.round(26 * sb)})`);
+        sG.addColorStop(0.55, `rgb(${Math.round(205 * sb)}, ${Math.round(38 * sb)}, ${Math.round(38 * sb)})`);
+        sG.addColorStop(1, `rgb(${Math.round(112 * sb)}, ${Math.round(20 * sb)}, ${Math.round(22 * sb)})`);
+        ctx.fillStyle = sG;
+        ctx.beginPath();
+        ctx.roundRect(-16, 12, 32, 52, 8);
+        ctx.fill();
+        // Foot pointing right
+        ctx.beginPath();
+        ctx.roundRect(-8, 44, 38, 22, 11);
+        ctx.fill();
+        // Cream heel & toe patch
+        ctx.fillStyle = `rgb(${Math.round(228 * sb)}, ${Math.round(216 * sb)}, ${Math.round(196 * sb)})`;
+        ctx.beginPath();
+        ctx.arc(20, 55, 10, -Math.PI * 0.45, Math.PI * 0.45);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(-10, 56, 7.5, Math.PI * 0.6, Math.PI * 1.45);
+        ctx.fill();
+        // Fluffy cream cuff at top
+        ctx.fillStyle = `rgb(${Math.round(240 * sb)}, ${Math.round(230 * sb)}, ${Math.round(214 * sb)})`;
+        ctx.beginPath();
+        ctx.roundRect(-20, 0, 40, 15, 6);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Fireplace Dark Recessed Firebox
+      const fbX = 82, fbY = 368, fbW = 204, fbH = 148;
+      ctx.fillStyle = "#080404";
+      ctx.beginPath();
+      ctx.roundRect(fbX, fbY, fbW, fbH, [18, 18, 0, 0]);
+      ctx.fill();
+
+      // Inner firebox soot walls lit by flames
+      if (fGlow > 0.01) {
+        const ihG = ctx.createRadialGradient(184, 480, 10, 184, 456, 120);
+        ihG.addColorStop(0.0, `rgba(255, 210, 112, ${Math.min(0.95, 0.85 * fGlow)})`);
+        ihG.addColorStop(0.45, `rgba(255, 105, 22, ${Math.min(0.85, 0.72 * fGlow)})`);
+        ihG.addColorStop(1.0, "rgba(40, 10, 4, 0)");
+        ctx.fillStyle = ihG;
+        ctx.beginPath();
+        ctx.roundRect(fbX, fbY, fbW, fbH, [18, 18, 0, 0]);
+        ctx.fill();
+      }
+
+      // Iron fireplace grate & glowing logs
+      ctx.fillStyle = "#16100e";
+      ctx.fillRect(fbX + 34, 496, 136, 8);
+      ctx.fillStyle = fGlow > 0.1 ? "#381c0e" : "#1c120d";
+      ctx.beginPath();
+      ctx.roundRect(fbX + 32, 480, 128, 19, 8);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.roundRect(fbX + 52, 466, 98, 17, 7);
+      ctx.fill();
+      if (fGlow > 0.06) {
+        // Red-orange glowing embers along bottom of logs
+        ctx.fillStyle = `rgba(255, 112, 24, ${Math.min(1, fGlow * 0.9)})`;
+        ctx.fillRect(fbX + 44, 488, 96, 5);
+        ctx.fillStyle = `rgba(255, 212, 92, ${Math.min(1, fGlow * 0.8)})`;
+        ctx.fillRect(fbX + 58, 489, 58, 3);
+      }
+
+      // Smooth volumetric animated flames!
+      if (fGlow > 0.01) {
+        const popBoost = Math.exp(-Math.pow((t - tl.tPop) / 0.25, 2)) * 0.75;
+        const flAmp = Math.min(1.55, fGlow + popBoost);
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        for (let k = 0; k < 7; k++) {
+          const bx = 132 + k * 17;
+          const sway = Math.sin(t * (7.2 + k * 1.1) + k * 1.7) * 14;
+          const fh = (54 + 48 * Math.abs(Math.sin(t * (8.5 + k * 0.9) + k * 0.8))) * flAmp;
+          const fg = ctx.createLinearGradient(bx, 488, bx + sway * 0.5, 488 - fh);
+          fg.addColorStop(0.0, "rgba(255, 244, 170, 0.88)");
+          fg.addColorStop(0.32, "rgba(255, 152, 34, 0.72)");
+          fg.addColorStop(0.75, "rgba(235, 62, 14, 0.42)");
+          fg.addColorStop(1.0, "rgba(180, 20, 6, 0)");
+          ctx.fillStyle = fg;
+          ctx.beginPath();
+          ctx.moveTo(bx - 22, 492);
+          ctx.bezierCurveTo(bx - 24, 492 - fh * 0.48, bx + sway - 10, 492 - fh * 0.82, bx + sway, 492 - fh);
+          ctx.bezierCurveTo(bx + sway + 10, 492 - fh * 0.8, bx + 24, 492 - fh * 0.46, bx + 22, 492);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Rising golden fireplace sparks (extra burst at T_POP!)
+        for (const sp of fireEmbers) {
+          const age = (sp.phase + t * sp.speed) % 1.0;
+          const sx = fbX + 36 + sp.x * 132 + Math.sin(t * 4.5 + sp.sway) * 14;
+          const sy = 482 - age * (112 + popBoost * 45);
+          ctx.fillStyle = `rgba(255, 224, 128, ${(1 - age) * clamp(fGlow + popBoost)})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, sp.r * (1 - age * 0.5), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // =====================================================================
+      // 8. FLOOR LAMP (between fireplace and tree)
+      // =====================================================================
+      const lx = 376;
+      ctx.fillStyle = `rgb(${Math.round(42 + 44 * warm)}, ${Math.round(32 + 28 * warm)}, ${Math.round(22 + 16 * warm)})`;
+      ctx.fillRect(lx - 4, 240, 8, FLOOR_Y - 234);
+      ctx.beginPath();
+      ctx.ellipse(lx, FLOOR_Y + 6, 30, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Warm glowing linen lampshade
+      const shadeTopY = 196, shadeBotY = 256;
+      const shadeTopHW = 26, shadeBotHW = 38;
+      const lsG = ctx.createLinearGradient(lx - shadeBotHW, shadeTopY, lx + shadeBotHW, shadeBotY);
+      lsG.addColorStop(0.0, `rgb(${Math.round(62 + 178 * Math.max(warm * 0.5, lampOn))}, ${Math.round(44 + 138 * Math.max(warm * 0.45, lampOn))}, ${Math.round(30 + 82 * lampOn)})`);
+      lsG.addColorStop(1.0, `rgb(${Math.round(46 + 132 * Math.max(warm * 0.5, lampOn))}, ${Math.round(30 + 96 * Math.max(warm * 0.45, lampOn))}, ${Math.round(22 + 52 * lampOn)})`);
+      ctx.fillStyle = lsG;
+      ctx.beginPath();
+      ctx.moveTo(lx - shadeTopHW, shadeTopY);
+      ctx.lineTo(lx + shadeTopHW, shadeTopY);
+      ctx.lineTo(lx + shadeBotHW, shadeBotY);
+      ctx.lineTo(lx - shadeBotHW, shadeBotY);
+      ctx.closePath();
+      ctx.fill();
+
+      if (lampOn > 0.04) {
+        const lg = ctx.createRadialGradient(lx, 232, 8, lx, 242, 165);
+        lg.addColorStop(0.0, `rgba(255, 214, 138, ${0.30 * lampOn})`);
+        lg.addColorStop(1.0, "rgba(0,0,0,0)");
+        ctx.fillStyle = lg;
+        ctx.beginPath();
+        ctx.arc(lx, 242, 165, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // =====================================================================
+      // 9. WOVEN RED/GOLD/CREAM PERSIAN RUG
+      // =====================================================================
+      ctx.save();
+      const rugB = 0.28 + 0.76 * warm;
+      ctx.beginPath();
+      ctx.moveTo(290, 566);
+      ctx.lineTo(740, 538);
+      ctx.lineTo(1062, 650);
+      ctx.lineTo(432, 706);
+      ctx.closePath();
+      const rG = ctx.createLinearGradient(320, 550, 980, 680);
+      rG.addColorStop(0, `rgb(${Math.round(168 * rugB)}, ${Math.round(34 * rugB)}, ${Math.round(28 * rugB)})`);
+      rG.addColorStop(0.55, `rgb(${Math.round(138 * rugB)}, ${Math.round(28 * rugB)}, ${Math.round(26 * rugB)})`);
+      rG.addColorStop(1, `rgb(${Math.round(98 * rugB)}, ${Math.round(22 * rugB)}, ${Math.round(24 * rugB)})`);
+      ctx.fillStyle = rG;
+      ctx.fill();
+
+      // Cream & gold ornate borders
+      ctx.strokeStyle = `rgba(236, 198, 126, ${clamp(0.24 + 0.68 * warm)})`;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(324, 570);
+      ctx.lineTo(732, 546);
+      ctx.lineTo(1018, 646);
+      ctx.lineTo(444, 694);
+      ctx.closePath();
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(42, 78, 56, ${clamp(0.32 + 0.62 * warm)})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(348, 574);
+      ctx.lineTo(726, 552);
+      ctx.lineTo(988, 643);
+      ctx.lineTo(454, 686);
+      ctx.closePath();
+      ctx.stroke();
+
+      // Center diamond medallion
+      ctx.fillStyle = `rgb(${Math.round(34 * rugB)}, ${Math.round(68 * rugB)}, ${Math.round(48 * rugB)})`;
+      ctx.beginPath();
+      ctx.moveTo(548, 608);
+      ctx.lineTo(682, 580);
+      ctx.lineTo(806, 618);
+      ctx.lineTo(668, 654);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = `rgba(244, 210, 140, ${clamp(0.26 + 0.62 * warm)})`;
+      ctx.beginPath();
+      ctx.moveTo(612, 610);
+      ctx.lineTo(680, 594);
+      ctx.lineTo(744, 616);
+      ctx.lineTo(674, 634);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // =====================================================================
+      // 10. LUSH HIGH-RES CHRISTMAS TREE, TINSEL, BAUBLES, GIFTS, 88 BULBS & STAR
+      // =====================================================================
+      // Tree shadow on floor
+      ctx.fillStyle = "rgba(0,0,0,0.45)";
+      ctx.beginPath();
+      ctx.ellipse(TREE_CX, TREE_BOT + 36, 152, 26, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Trunk
+      ctx.fillStyle = "#22120a";
+      ctx.fillRect(TREE_CX - 16, TREE_BOT - 12, 32, 54);
+
+      // Soft inner evergreen volume so no gaps show behind boughs
+      const coreG = ctx.createLinearGradient(TREE_CX - 140, 260, TREE_CX + 140, 420);
+      coreG.addColorStop(0.0, `rgb(${Math.round(14 + 34 * warm + 18 * treeLight)}, ${Math.round(36 + 52 * warm + 34 * treeLight)}, ${Math.round(18 + 18 * warm)})`);
+      coreG.addColorStop(1.0, `rgb(${Math.round(8 + 16 * warm + 10 * treeLight)}, ${Math.round(24 + 34 * warm + 26 * treeLight)}, ${Math.round(14 + 14 * moon)})`);
+      ctx.fillStyle = coreG;
+      ctx.beginPath();
+      ctx.moveTo(TREE_CX, TREE_TOP + 8);
+      ctx.quadraticCurveTo(TREE_CX - 54, 290, TREE_CX - 148, TREE_BOT);
+      ctx.quadraticCurveTo(TREE_CX, TREE_BOT + 28, TREE_CX + 148, TREE_BOT);
+      ctx.quadraticCurveTo(TREE_CX + 54, 290, TREE_CX, TREE_TOP + 8);
+      ctx.closePath();
+      ctx.fill();
+
+      // Detailed lush pine needle clusters
+      for (const c of pineClusters) {
+        const leftWarm = clamp(0.65 - c.frac * 0.55) * fGlow;
+        const gR = Math.round((12 + 34 * warm + 22 * treeLight + 30 * leftWarm) * c.shade);
+        const gG = Math.round((30 + 54 * warm + 40 * treeLight + 12 * moon) * c.shade);
+        const gB = Math.round((16 + 18 * warm + 18 * moon) * c.shade);
+        ctx.strokeStyle = `rgb(${gR}, ${gG}, ${gB})`;
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = "round";
+        for (let n = -3; n <= 3; n++) {
+          const ang = c.angle + n * 0.24;
+          const nl = c.len * (1 - Math.abs(n) * 0.08);
+          ctx.beginPath();
+          ctx.moveTo(c.x, c.y);
+          ctx.lineTo(c.x + Math.cos(ang) * nl, c.y + Math.sin(ang) * nl);
+          ctx.stroke();
+        }
+      }
+
+      // Soft warm golden tinsel garland
+      ctx.save();
+      for (const band of tinselPts) {
+        ctx.strokeStyle = `rgba(232, 194, 108, ${0.14 + 0.34 * Math.max(warm * 0.75, treeLight)})`;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        band.forEach((p, idx) => idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Glossy glass ornaments with realistic specular reflection
+      for (const o of ornaments) {
+        const ob = clamp(0.24 + 0.76 * Math.max(warm * 0.78, treeLight));
+        const og = ctx.createRadialGradient(o.x - o.r * 0.35, o.y - o.r * 0.35, o.r * 0.1, o.x, o.y, o.r);
+        og.addColorStop(0.0, o.pal[1]);
+        og.addColorStop(0.45, o.pal[0]);
+        og.addColorStop(1.0, o.pal[2]);
+        ctx.save();
+        ctx.globalAlpha = ob;
+        ctx.fillStyle = og;
+        ctx.beginPath();
+        ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2);
+        ctx.fill();
+        // Specular dot
+        ctx.fillStyle = "rgba(255,255,255,0.68)";
+        ctx.beginPath();
+        ctx.arc(o.x - o.r * 0.3, o.y - o.r * 0.32, o.r * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Wrapped Christmas presents nestled under the tree
+      const gifts = [
+        { x: 432, y: 500, w: 64, h: 48, box: "#ab2926", rib: "#f0c96e" },
+        { x: 498, y: 514, w: 54, h: 44, box: "#2c6844", rib: "#f0e1be" },
+        { x: 556, y: 504, w: 68, h: 54, box: "#cf9b3c", rib: "#942224" },
+        { x: 626, y: 518, w: 48, h: 40, box: "#2f5d96", rib: "#e8eef7" },
+      ];
+      for (const g of gifts) {
+        const gb = clamp(0.32 + 0.68 * Math.max(warm, treeLight * 0.85));
+        ctx.save();
+        ctx.globalAlpha = gb;
+        ctx.fillStyle = "rgba(0,0,0,0.34)";
+        ctx.fillRect(g.x + 5, g.y + 6, g.w, g.h);
+        ctx.fillStyle = g.box;
+        ctx.beginPath();
+        ctx.roundRect(g.x, g.y, g.w, g.h, 3);
+        ctx.fill();
+        // Lid highlight
+        ctx.fillStyle = "rgba(255,240,210,0.14)";
+        ctx.fillRect(g.x, g.y, g.w, 8);
+        // Silk ribbon
+        ctx.fillStyle = g.rib;
+        ctx.fillRect(g.x + g.w * 0.44, g.y, 9, g.h);
+        ctx.fillRect(g.x, g.y + g.h * 0.44, g.w, 8);
+        // Tiny bow on top
+        ctx.beginPath();
+        ctx.ellipse(g.x + g.w * 0.44, g.y - 2, 8, 4.5, -0.35, 0, Math.PI * 2);
+        ctx.ellipse(g.x + g.w * 0.56, g.y - 2, 8, 4.5, 0.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Soft ambient tree light aura
+      if (treeLight > 0.04) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        const tg = ctx.createRadialGradient(TREE_CX, 326, 20, TREE_CX, 336, 230);
+        tg.addColorStop(0.0, `rgba(255, 204, 112, ${0.26 * treeLight})`);
+        tg.addColorStop(0.55, `rgba(255, 152, 62, ${0.10 * treeLight})`);
+        tg.addColorStop(1.0, "rgba(0,0,0,0)");
+        ctx.fillStyle = tg;
+        ctx.beginPath();
+        ctx.arc(TREE_CX, 336, 230, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 88 Fairy-light bulbs with silky halo bloom
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (let i = 0; i < bulbs.length; i++) {
+        const b = bulbs[i];
+        const lvl = bulbLevels[i];
+        if (lvl <= 0.02) continue;
+        const [r, g, bl] = b.col;
+        const rad = 11 + lvl * 13;
+        const bg = ctx.createRadialGradient(b.x, b.y, 0.6, b.x, b.y, rad);
+        bg.addColorStop(0.0, `rgba(255, 254, 240, ${Math.min(1, lvl * 1.05)})`);
+        bg.addColorStop(0.28, `rgba(${r}, ${g}, ${bl}, ${Math.min(0.95, lvl * 0.85)})`);
+        bg.addColorStop(1.0, "rgba(0,0,0,0)");
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // White-hot dashing spark with 4 rays racing up the tree!
+      if (t >= tl.tStart && t <= tl.tStar + 0.14) {
+        const idx = clamp(Math.floor(litPos), 0, NB - 1);
+        const sb = bulbs[idx];
+        const pulse = 0.88 + 0.12 * Math.sin(t * 42.0);
+        // Trailing golden stardust
+        for (let k = 1; k <= 9; k++) {
+          const ti = idx - k;
+          if (ti < 0) break;
+          const tb = bulbs[ti];
+          ctx.fillStyle = `rgba(255, 224, 136, ${0.58 * (1 - k / 10)})`;
+          ctx.beginPath();
+          ctx.arc(tb.x, tb.y, 7.5 * (1 - k / 11), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        const sg = ctx.createRadialGradient(sb.x, sb.y, 1, sb.x, sb.y, 38 * pulse);
+        sg.addColorStop(0.0, "rgba(255,255,255,1)");
+        sg.addColorStop(0.25, "rgba(255,238,176,0.88)");
+        sg.addColorStop(1.0, "rgba(255,162,62,0)");
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.arc(sb.x, sb.y, 38 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = "rgba(255, 252, 232, 0.92)";
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(sb.x - 32 * pulse, sb.y); ctx.lineTo(sb.x + 32 * pulse, sb.y);
+        ctx.moveTo(sb.x, sb.y - 32 * pulse); ctx.lineTo(sb.x, sb.y + 32 * pulse);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Golden Christmas Star on top of the tree
+      {
+        const sx = TREE_CX, sy = TREE_TOP - 2;
+        if (star > 0.03) {
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          const halo = ctx.createRadialGradient(sx, sy, 2, sx, sy, 76 + 52 * star);
+          halo.addColorStop(0.0, `rgba(255, 253, 228, ${Math.min(1, 0.96 * star)})`);
+          halo.addColorStop(0.26, `rgba(255, 214, 108, ${Math.min(0.8, 0.58 * star)})`);
+          halo.addColorStop(1.0, "rgba(255, 168, 52, 0)");
+          ctx.fillStyle = halo;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 76 + 52 * star, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.fillStyle = `rgba(255, ${Math.round(220 + 28 * clamp(star))}, ${Math.round(122 + 92 * clamp(star))}, ${clamp(Math.max(0.22, star), 0.22, 1)})`;
+        ctx.beginPath();
+        for (let p = 0; p < 10; p++) {
+          const r = p % 2 === 0 ? 25 + 6 * Math.min(1, star) : 11;
+          const ang = -Math.PI / 2 + p * Math.PI / 5;
+          const px = sx + Math.cos(ang) * r;
+          const py = sy + Math.sin(ang) * r;
+          if (p === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // =====================================================================
+      // 11. DARK GREEN VELVET ARMCHAIR, KNIT BLANKET & SLEEPING TABBY CAT
+      // =====================================================================
+      const chB = 0.26 + 0.78 * warm + 0.22 * moon;
+      const gDark = `rgb(${Math.round(16 * chB)}, ${Math.round(52 * chB)}, ${Math.round(42 * chB)})`;
+      const gMid = `rgb(${Math.round(26 * chB)}, ${Math.round(80 * chB)}, ${Math.round(60 * chB)})`;
+      const gHi = `rgb(${Math.round(46 * chB + 28 * fGlow)}, ${Math.round(108 * chB + 16 * fGlow)}, ${Math.round(74 * chB)})`;
+
+      // Shadow under chair
+      ctx.fillStyle = "rgba(0,0,0,0.45)";
+      ctx.beginPath();
+      ctx.ellipse(856, 616, 134, 24, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Turned wooden legs
+      ctx.fillStyle = "#22130b";
+      ctx.fillRect(762, 560, 14, 52);
+      ctx.fillRect(934, 560, 14, 52);
+
+      // Rounded velvet backrest
+      const backG = ctx.createLinearGradient(768, 378, 956, 512);
+      backG.addColorStop(0, gHi);
+      backG.addColorStop(0.55, gMid);
+      backG.addColorStop(1, gDark);
+      ctx.fillStyle = backG;
+      ctx.beginPath();
+      ctx.roundRect(766, 374, 184, 152, 34);
+      ctx.fill();
+
+      // Subtle tufted buttons
+      ctx.fillStyle = "rgba(8, 22, 16, 0.45)";
+      for (const [bx, by] of [[822,428],[894,428],[858,468]]) {
+        ctx.beginPath();
+        ctx.arc(bx, by, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Plush seat cushion
+      const seatG = ctx.createLinearGradient(742, 496, 968, 578);
+      seatG.addColorStop(0, gHi);
+      seatG.addColorStop(0.45, gMid);
+      seatG.addColorStop(1, gDark);
+      ctx.fillStyle = seatG;
+      ctx.beginPath();
+      ctx.roundRect(738, 492, 232, 82, 26);
+      ctx.fill();
+
+      // Armrests (left armrest catches warm orange firelight!)
+      ctx.fillStyle = gHi;
+      ctx.beginPath();
+      ctx.roundRect(728, 456, 46, 118, 22);
+      ctx.fill();
+      ctx.fillStyle = gDark;
+      ctx.beginPath();
+      ctx.roundRect(940, 458, 48, 112, 22);
+      ctx.fill();
+
+      // Draped cream knitted throw blanket over right arm
+      ctx.save();
+      const blB = 0.42 + 0.62 * warm + 0.16 * moon;
+      ctx.fillStyle = `rgb(${Math.round(212 * blB + 28 * fGlow)}, ${Math.round(192 * blB + 14 * fGlow)}, ${Math.round(158 * blB)})`;
+      ctx.beginPath();
+      ctx.moveTo(918, 494);
+      ctx.quadraticCurveTo(962, 486, 994, 492);
+      ctx.quadraticCurveTo(1006, 540, 994, 594);
+      ctx.lineTo(932, 588);
+      ctx.closePath();
+      ctx.fill();
+      // Subtle knit weave lines
+      ctx.strokeStyle = `rgba(120, 96, 72, 0.25)`;
+      ctx.lineWidth = 2;
+      for (let kx = 934; kx < 996; kx += 12) {
+        ctx.beginPath();
+        ctx.moveTo(kx, 492);
+        ctx.lineTo(kx + 4, 586);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Sleeping grey tabby cat curled peacefully on the velvet chair
+      {
+        const breath = 0.5 + 0.5 * Math.sin((2 * Math.PI * t) / 4.2);
+        const dtPop = t - tl.tPop;
+        const earFlick = dtPop > -0.1
+          ? Math.exp(-Math.pow(dtPop / 0.11, 2)) + 0.55 * Math.exp(-Math.pow((dtPop - 0.28) / 0.08, 2))
+          : 0.0;
+        const cx = 842, cy = 498;
+        const cb = 0.34 + 0.72 * Math.max(warm, moon * 0.75);
+
+        // Curled torso breathing gently
+        const catG = ctx.createRadialGradient(cx - 10, cy - 12, 6, cx, cy, 56);
+        catG.addColorStop(0, `rgb(${Math.round(156 * cb)}, ${Math.round(146 * cb)}, ${Math.round(138 * cb)})`);
+        catG.addColorStop(1, `rgb(${Math.round(88 * cb)}, ${Math.round(82 * cb)}, ${Math.round(78 * cb)})`);
+        ctx.fillStyle = catG;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy - breath * 3.2, 52, 26 + breath * 3.4, 0.05, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Tabby dark fur stripes
+        ctx.strokeStyle = `rgba(${Math.round(48 * cb)}, ${Math.round(44 * cb)}, ${Math.round(42 * cb)}, 0.78)`;
+        ctx.lineWidth = 6;
+        ctx.lineCap = "round";
+        for (const ox of [-10, 10, 28]) {
+          ctx.beginPath();
+          ctx.moveTo(cx + ox, cy - 22 - breath * 2);
+          ctx.quadraticCurveTo(cx + ox + 4, cy - 6, cx + ox - 2, cy + 8);
+          ctx.stroke();
+        }
+
+        // Head nestled left
+        ctx.fillStyle = `rgb(${Math.round(152 * cb)}, ${Math.round(142 * cb)}, ${Math.round(134 * cb)})`;
+        ctx.beginPath();
+        ctx.ellipse(cx - 38, cy - 2, 22, 18.5, -0.1, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Soft triangular ears (right ear twitches at the log pop!)
+        ctx.beginPath();
+        ctx.moveTo(cx - 52, cy - 14);
+        ctx.lineTo(cx - 48, cy - 32);
+        ctx.lineTo(cx - 38, cy - 16);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(cx - 34, cy - 16);
+        ctx.lineTo(cx - 25 + earFlick * 10, cy - 33 - earFlick * 8);
+        ctx.lineTo(cx - 20, cy - 13);
+        ctx.fill();
+
+        // Cream muzzle & peaceful closed sleeping eye
+        ctx.fillStyle = `rgb(${Math.round(212 * cb)}, ${Math.round(202 * cb)}, ${Math.round(186 * cb)})`;
+        ctx.beginPath();
+        ctx.ellipse(cx - 49, cy + 4, 9, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(38, 32, 30, 0.85)`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx - 43, cy - 3, 5, 0.15, Math.PI - 0.15);
+        ctx.stroke();
+
+        // Fluffy curled tail
+        ctx.strokeStyle = `rgb(${Math.round(112 * cb)}, ${Math.round(106 * cb)}, ${Math.round(100 * cb)})`;
+        ctx.lineWidth = 10;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.arc(cx + 26, cy + 16, 20, 0.15, Math.PI * 0.92);
+        ctx.stroke();
+      }
+
+      // =====================================================================
+      // 12. ROUND WOOD SIDE TABLE & STEAMING HOT COCOA MUG
+      // =====================================================================
+      const tx = 1054, ty = 556;
+      ctx.fillStyle = `rgb(${Math.round(32 + 46 * warm)}, ${Math.round(18 + 24 * warm)}, ${Math.round(12 + 12 * warm)})`;
+      ctx.fillRect(tx - 8, ty + 8, 16, 68);
+      ctx.beginPath();
+      ctx.ellipse(tx, ty + 76, 36, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Tabletop
+      ctx.fillStyle = `rgb(${Math.round(54 + 80 * warm)}, ${Math.round(32 + 44 * warm)}, ${Math.round(18 + 22 * warm)})`;
+      ctx.beginPath();
+      ctx.ellipse(tx, ty, 52, 17, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(255, 208, 148, ${0.12 + 0.2 * warm})`;
+      ctx.beginPath();
+      ctx.ellipse(tx, ty - 2, 46, 13, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Ceramic hot cocoa mug labeled "Yess" with cute smiling tooth emblem
+      const mx = tx - 2, my = ty - 42;
+      const mb = 0.46 + 0.58 * warm;
+      ctx.fillStyle = `rgb(${Math.round(238 * mb)}, ${Math.round(228 * mb)}, ${Math.round(214 * mb)})`;
+      ctx.beginPath();
+      ctx.roundRect(mx - 22, my, 44, 38, [2, 2, 11, 11]);
+      ctx.fill();
+      // Subtle cylindrical shading across mug
+      const mugSh = ctx.createLinearGradient(mx - 22, my, mx + 22, my);
+      mugSh.addColorStop(0.0, "rgba(255,255,255,0.16)");
+      mugSh.addColorStop(0.42, "rgba(255,255,255,0.0)");
+      mugSh.addColorStop(1.0, "rgba(30,14,10,0.28)");
+      ctx.fillStyle = mugSh;
+      ctx.beginPath();
+      ctx.roundRect(mx - 22, my, 44, 38, [2, 2, 11, 11]);
+      ctx.fill();
+      // Mug handle
+      ctx.strokeStyle = `rgb(${Math.round(228 * mb)}, ${Math.round(218 * mb)}, ${Math.round(204 * mb)})`;
+      ctx.lineWidth = 4.4;
+      ctx.beginPath();
+      ctx.arc(mx + 22, my + 19, 9.5, -Math.PI * 0.5, Math.PI * 0.5);
+      ctx.stroke();
+      // Warm dark cocoa top
+      ctx.fillStyle = "#4d2612";
+      ctx.beginPath();
+      ctx.ellipse(mx, my + 2.5, 19, 5.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Cute smiling tooth emblem on the left side of the mug + "Yess" beside it
+      ctx.save();
+      const dentalAlpha = clamp(0.76 + 0.24 * warm);
+      ctx.translate(mx - 11.5, my + 21);
+      ctx.scale(0.52, 0.52);
+      ctx.fillStyle = `rgba(255, 255, 255, ${dentalAlpha})`;
+      ctx.strokeStyle = `rgba(42, 128, 146, ${dentalAlpha})`;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(-9, -11);
+      ctx.bezierCurveTo(-15, -11, -15, 0, -10, 6);
+      ctx.bezierCurveTo(-8, 13, -5, 16, -3, 15);
+      ctx.bezierCurveTo(-1, 14, -1, 7, 0, 7);
+      ctx.bezierCurveTo(1, 7, 1, 14, 3, 15);
+      ctx.bezierCurveTo(5, 16, 8, 13, 10, 6);
+      ctx.bezierCurveTo(15, 0, 15, -11, 9, -11);
+      ctx.bezierCurveTo(4, -11, 2, -8, 0, -8);
+      ctx.bezierCurveTo(-2, -8, -4, -11, -9, -11);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Cute smile curve
+      ctx.strokeStyle = `rgba(46, 124, 140, ${dentalAlpha * 0.9})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, -1, 4.2, 0.25, Math.PI - 0.25);
+      ctx.stroke();
+      // Tiny gleaming star sparkle
+      const spTw = 0.65 + 0.35 * Math.sin(t * 3.8);
+      ctx.fillStyle = `rgba(255, 232, 140, ${dentalAlpha * spTw})`;
+      ctx.beginPath();
+      ctx.moveTo(-12, -13); ctx.lineTo(-10.5, -10); ctx.lineTo(-7.5, -9); ctx.lineTo(-10.5, -8);
+      ctx.lineTo(-12, -5); ctx.lineTo(-13.5, -8); ctx.lineTo(-16.5, -9); ctx.lineTo(-13.5, -10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Cute printed "Yess" lettering next to the tooth on the mug
+      ctx.save();
+      ctx.font = 'italic 700 9.6px "Segoe Script", "Brush Script MT", "Lucida Handwriting", cursive';
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = `rgba(${Math.round(148 * mb + 24)}, ${Math.round(38 * mb + 14)}, ${Math.round(52 * mb + 14)}, ${dentalAlpha})`;
+      ctx.fillText("Yess", mx - 2.5, my + 21.5);
+      ctx.restore();
+
+      // Soft curling steam wisps rising gently
+      for (let s = 0; s < 6; s++) {
+        const age = (t * 0.36 + s / 6) % 1.0;
+        const sx = mx + Math.sin(t * 2.0 + s * 1.6 + age * 4.5) * (8 + age * 14);
+        const sy = my - 4 - age * 86;
+        const alpha = Math.sin(age * Math.PI) * Math.min(0.42, 0.14 + 0.28 * warm);
+        const stG = ctx.createRadialGradient(sx, sy, 1, sx, sy, 8 + age * 16);
+        stG.addColorStop(0, `rgba(244, 240, 234, ${alpha})`);
+        stG.addColorStop(1, "rgba(244, 240, 234, 0)");
+        ctx.fillStyle = stG;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 8 + age * 16, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // =====================================================================
+      // 13. ATMOSPHERIC DUST MOTES & SOFT CINEMATIC VIGNETTE
+      // =====================================================================
+      for (const m of dustMotes) {
+        const mx2 = (m.x + t * m.vx + Math.sin(t * 0.9 + m.phase) * 14 + W) % W;
+        const my2 = (m.y + t * m.vy + H) % H;
+        const tw = 0.25 + 0.75 * Math.sin(t * 1.7 + m.phase);
+        const alpha = tw * (0.12 + 0.22 * warm);
+        ctx.fillStyle = `rgba(255, 224, 168, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(mx2, my2, m.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Soft warm cinematic vignette to frame the living room gracefully
+      const vig = ctx.createRadialGradient(W * 0.5, H * 0.48, H * 0.38, W * 0.5, H * 0.5, W * 0.68);
+      vig.addColorStop(0.0, "rgba(0,0,0,0)");
+      vig.addColorStop(1.0, "rgba(4,3,6,0.44)");
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    function tick(now) {
+      const dt = Math.min((now - lastStamp) / 1000, 0.1);
+      lastStamp = now;
+
+      const loop = apiData.timeline.loop || 30.0;
+      if (playing) {
+        if (audioUnlocked && !audioEl.paused && Number.isFinite(audioEl.currentTime)) {
+          simTime = audioEl.currentTime % loop;
+        } else {
+          simTime = (simTime + dt) % loop;
+        }
+      }
+
+      render(simTime);
+      requestAnimationFrame(tick);
+    }
+
+    // Audio & Controls
+    async function unlockAudio() {
+      if (audioUnlocked) return;
+      try {
+        audioEl.currentTime = simTime % (apiData.timeline.loop || 30.0);
+        await audioEl.play();
+        audioUnlocked = true;
+        audioOverlay.classList.add("hidden");
+        showControlsBriefly();
+      } catch (err) {
+        // Wait for direct interaction
+      }
+    }
+
+    audioOverlay.addEventListener("click", unlockAudio);
+
+    btnPlay.addEventListener("click", async () => {
+      playing = !playing;
+      btnPlay.textContent = playing ? "⏸ Pausar" : "▶ Reanudar";
+      if (playing) {
+        if (!audioUnlocked) await unlockAudio();
+        else if (!audioEl.muted) audioEl.play().catch(() => {});
+      } else {
+        audioEl.pause();
+      }
+    });
+
+    btnRestart.addEventListener("click", async () => {
+      simTime = 0;
+      audioEl.currentTime = 0;
+      playing = true;
+      btnPlay.textContent = "⏸ Pausar";
+      if (!audioUnlocked) await unlockAudio();
+      else audioEl.play().catch(() => {});
+    });
+
+    btnMute.addEventListener("click", async () => {
+      if (!audioUnlocked) {
+        await unlockAudio();
+        return;
+      }
+      audioEl.muted = !audioEl.muted;
+      btnMute.textContent = audioEl.muted ? "🔇 Silencio" : "🔊 Audio";
+    });
+
+    btnFull.addEventListener("click", () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    });
+
+    let recorder = null;
+    btnRec.addEventListener("click", async () => {
+      if (recorder && recorder.state === "recording") {
+        recorder.stop();
+        return;
+      }
+      if (!audioUnlocked) await unlockAudio();
+      try {
+        const stream = canvas.captureStream(30);
+        if (audioEl.captureStream) {
+          for (const tr of audioEl.captureStream().getAudioTracks()) stream.addTrack(tr);
+        }
+        const chunks = [];
+        const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+          ? "video/webm;codecs=vp9"
+          : "video/webm";
+        recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6000000 });
+        recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+        recorder.onstop = () => {
+          const blob = new Blob(chunks, { type: "video/webm" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "feliz-navidad-yessenia.webm";
+          a.click();
+          URL.revokeObjectURL(url);
+          btnRec.classList.remove("recording");
+          btnRec.textContent = "⏺ Guardar video";
+        };
+        simTime = 0;
+        audioEl.currentTime = 0;
+        playing = true;
+        audioEl.play().catch(() => {});
+        recorder.start();
+        btnRec.classList.add("recording");
+        btnRec.textContent = "⏹ Detener";
+        setTimeout(() => {
+          if (recorder && recorder.state === "recording") recorder.stop();
+        }, (apiData.timeline.loop || 30) * 1000 + 250);
+      } catch (err) {
+        btnRec.textContent = "No disponible";
+      }
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") { e.preventDefault(); btnPlay.click(); }
+      else if (e.key === "r" || e.key === "R") btnRestart.click();
+      else if (e.key === "m" || e.key === "M") btnMute.click();
+      else if (e.key === "f" || e.key === "F") btnFull.click();
+    });
+
+    async function boot() {
+      try {
+        const res = await fetch("/api/data");
+        if (res.ok) apiData = await res.json();
+      } catch (err) {
+        // Keep defaults if opened standalone
+      }
+      const notes = apiData.timeline.notes || [];
+      noteTimes = notes.filter((n) => n.t <= (apiData.timeline.tStar || 7.4)).map((n) => n.t);
+      initAssets();
+      lastStamp = performance.now();
+      requestAnimationFrame(tick);
+    }
+
+    boot();
+  })();
+  </script>
+</body>
+</html>
